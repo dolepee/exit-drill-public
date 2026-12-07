@@ -1,0 +1,95 @@
+{
+  "id": "clinic-4-withdrawal",
+  "title": "A confirmed Raydium CPMM withdrawal removed 52.66% of a pool's depth",
+  "network": "solana-mainnet",
+  "program": "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C",
+  "programLabel": "Raydium CPMM",
+  "pool": "gyYigqG8vdEMkDNTTVL6at2msbHdTDWyb6bccyR238U",
+  "withdrawal": {
+    "signature": "3BxRmv7BvuRYatJFMQmDbgh4aNB7tM9j6AgVbAeNuLYaWvA8SR4R7Fgdus7D4czp27VaK38QdRfRwbQDVt5vrmW7",
+    "slot": 463054442,
+    "instruction": "Withdraw",
+    "error": null
+  },
+  "tokens": {
+    "token": {
+      "mint": "3ZLekZYq2qkZiSpnSvabjit34tUkjSwD1JFuW9as9wBG",
+      "symbol": "wNEAR",
+      "decimals": 9
+    },
+    "quote": {
+      "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "symbol": "USDC",
+      "decimals": 6
+    }
+  },
+  "vaults": {
+    "token": "HjwLQwmWDxPEHPH4jTVpDb174vPHcGVaB332qiG2FLva",
+    "quote": "DXcM4a7GwdK3Epi9uNiPhAurn33igYR2FScyPjrxudf9"
+  },
+  "reserves": {
+    "before": {
+      "tokenRaw": "160959383766663",
+      "quoteRaw": "661057243105"
+    },
+    "after": {
+      "tokenRaw": "76193547112790",
+      "quoteRaw": "312925284395"
+    }
+  },
+  "removedShare": "0.5266",
+  "marks": {
+    "primary": {
+      "source": "CoinGecko",
+      "price": "4.146996408923022"
+    },
+    "poolSpot": {
+      "source": "pool reserves",
+      "price": "4.1069842811"
+    }
+  },
+  "feeBps": {
+    "historical": 25,
+    "sensitivity": 50
+  },
+  "limitBps": 500,
+  "sizes": [
+    "20000000000",
+    "10000000000"
+  ],
+  "reference": {
+    "note": "Figures supplied by QD's model. Integer settlement here agrees to within $0.02; the residual is reported, never hidden.",
+    "primaryMark": {
+      "feeBps": 25,
+      "beforeRaw": "19184140674",
+      "afterRaw": "18584138113"
+    },
+    "poolSpot": {
+      "feeBps": 25,
+      "beforeRaw": "19365566144",
+      "afterRaw": "18754342193"
+    }
+  },
+  "withdrawalProportionality": {
+    "note": "Both vault balances fell by the same share, which is what an LP burn looks like; a swap moves them in opposite directions.",
+    "tokenRatio": "47.34",
+    "quoteRatio": "47.34",
+    "removedPercent": "0.5266"
+  },
+  "feeSensitivity": {
+    "note": "Pinned from this model at 50 bps so the repository carries both fee cases. Displayed figures remain the 25 bps case; 50 bps is the stated sensitivity.",
+    "feeBps": 50,
+    "primaryMark": {
+      "beforeRaw": "19137442059",
+      "afterRaw": "18540304902",
+      "beforeUsd": "19137.44",
+      "afterUsd": "18540.30"
+    },
+    "poolSpot": {
+      "beforeRaw": "19318439206",
+      "afterRaw": "18710133122",
+      "beforeUsd": "19318.44",
+      "afterUsd": "18710.13"
+    }
+  }
+}

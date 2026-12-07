@@ -1,0 +1,14 @@
+{
+  "name": "exit-drill",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Exit Drill \u2014 can you still sell this position inside your loss limit if liquidity leaves?",
+  "scripts": {
+    "prove": "npm ci --prefix tools/rescue --ignore-scripts --no-audit --no-fund --silent && node scripts/prove.mjs",
+    "test": "node --test \"test/**/*.test.mjs\""
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}
