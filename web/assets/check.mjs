@@ -28,11 +28,16 @@ function renderCredits(d){
  }
  credit.hidden=!sources.length&&!discovered;
 }
-$('example').addEventListener('click',()=>{$('mint').value='FHiHE9Y9MZhCpC1brBStA66doeZrZjaivh872FVkL3mF';form.requestSubmit();});
+$('example').addEventListener('click',()=>{
+ $('mint').value='FHiHE9Y9MZhCpC1brBStA66doeZrZjaivh872FVkL3mF';
+ $('live-size').value='1000';$('live-loss').value='5';$('live-stress').value='52.66';
+ $('live-size').focus();
+});
 form.addEventListener('submit',async e=>{
  e.preventDefault();active?.abort();
  const mint=$('mint').value.trim(), size=$('live-size').value.trim(), loss=$('live-loss').value.trim();
- $('live-scenario').hidden=true;$('live-scenario').textContent='';
+ $('live-comparison').hidden=true;$('stress-card').hidden=true;
+ $('live-announcement').textContent='';$('live-input-summary').hidden=true;$('live-scenario').hidden=true;$('live-scenario').textContent='';
  $('live-provenance').hidden=true;$('live-provenance').textContent='';
  $('live-details').replaceChildren();$('cap-reset').hidden=true;$('live-cap-note').hidden=true;$('live-metrics').replaceChildren();$('live-metrics').hidden=true;$('live-evidence').hidden=true;$('recorded-option').hidden=true;renderCredits({});
  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)||!/^\d{1,6}(\.\d{1,2})?$/.test(size)||Number(size)<1||Number(size)>500000||!/^\d{1,2}(\.\d{1,2})?$/.test(loss)||Number(loss)>50){
@@ -68,7 +73,7 @@ form.addEventListener('submit',async e=>{
   const d=payload;if(!d)throw Error('The live source did not return a verified result.');
   const states={ROUTE_MISS:'Below limit on checked routes',PASS:'Within limit on a verified route',FAIL:'Below limit on modeled routes',RESCUED:'Alternate route clears',COVERAGE_INCOMPLETE:'Coverage incomplete'};
   if(!Object.hasOwn(states,d.verdict))throw Error('The live result uses an unsupported format.');
-  $('live-status').textContent=Object.hasOwn(priceRefusals,d.reason)?'Price data unavailable':states[d.verdict];
+  $('live-status').textContent=Object.hasOwn(priceRefusals,d.reason)?'Price data unavailable':'Position check complete';
   const mark=d.marks?.token;
   const source=Object.hasOwn(creditLinks,mark?.source)?creditLinks[mark.source][0]:null;
   const age=Number.isSafeInteger(mark?.ageSeconds)&&mark.ageSeconds>=0?mark.ageSeconds:null;
@@ -93,18 +98,37 @@ form.addEventListener('submit',async e=>{
    return null;
   };
   const metrics=$('live-metrics');
-  for(const [label,value] of [['Estimated current proceeds',dollars(chosen?.modeledProceeds?.usd)],['Minimum proceeds',dollars(d.floor?.usd)],['Largest modeled position on this pool now',sizeLabel(d.positionLimit)],['Largest modeled position on this pool after withdrawal',sizeLabel(d.scenario?.positionLimit)],['Position size',dollars(size)],['Loss limit',loss+'%'],['Solana snapshot slot',d.slot],['Token mint',mint]]){
+  const currentSize=sizeLabel(d.positionLimit), stressedSize=sizeLabel(d.scenario?.positionLimit);
+  const floor=dollars(d.floor?.usd);
+  const setLine=(id, label, value)=>{
+   const el=$(id);el.hidden=value==null;el.replaceChildren();
+   if(value!=null){const strong=document.createElement('strong');strong.textContent=value;el.append(label+' ',strong);}
+  };
+  const currentStatus=Object.hasOwn(priceRefusals,d.reason)?'No current estimate':states[d.verdict];
+  const s=d.scenario;
+  const modeled=Boolean(stress&&s?.status==='MODELED'&&s.hypothetical===true&&s.basis==='USER_SELECTED'&&dollars(s.stressedUsd));
+  const stressStatus=modeled?(s.clearsFloor?'Within limit on this pool':'Below limit on this pool'):'No withdrawal estimate';
+  $('current-verdict').textContent=currentStatus;
+  $('current-card').dataset.state=d.verdict==='PASS'||d.verdict==='RESCUED'?'pass':d.verdict==='FAIL'||d.verdict==='ROUTE_MISS'?'miss':'unknown';
+  setLine('current-proceeds','Estimated proceeds',dollars(chosen?.modeledProceeds?.usd));
+  setLine('current-max','Largest modeled position on this pool',currentSize);
+  $('stress-card').hidden=!stress;
+  $('stress-label').textContent=stress?'After '+stress+'% hypothetical withdrawal':'After hypothetical withdrawal';
+  $('stress-verdict').textContent=stressStatus;
+  $('stress-card').dataset.state=modeled?(s.clearsFloor?'pass':'miss'):'unknown';
+  setLine('stress-proceeds','Estimated proceeds',modeled?dollars(s.stressedUsd):null);
+  setLine('stress-max','Largest modeled position on this pool',modeled?stressedSize:null);
+  $('live-comparison').hidden=false;
+  $('live-status').textContent=stress?(modeled&&!s.clearsFloor?'Withdrawal scenario misses your limit':'Current and withdrawal results'):'Current result';
+  $('live-announcement').textContent='Current: '+currentStatus+(stress?'. Withdrawal: '+stressStatus:'.');
+  $('live-scenario').textContent=modeled?'Withdrawal results apply only to the selected pool. This is your scenario, not a forecast.':'A withdrawal estimate needs a verified pool and a fresh price.';
+  $('live-scenario').hidden=!stress;
+  $('live-input-summary').textContent='Checked '+dollars(size)+' at a '+loss+'% loss limit'+(floor?' · Minimum proceeds '+floor:'');
+  $('live-input-summary').hidden=false;
+  for(const [label,value] of [['Solana snapshot slot',d.slot],['Checked token mint',mint]]){
    if(value==null)continue;
    const line=document.createElement('div'), labelNode=document.createElement('dt'), valueNode=document.createElement('dd');
    labelNode.textContent=label;valueNode.textContent=String(value);line.append(labelNode,valueNode);metrics.append(line);
-  }
-  if(stress){
-   const s=d.scenario, baseline=dollars(s?.baselineUsd), stressed=dollars(s?.stressedUsd);
-   const modeled=s?.status==='MODELED'&&s.hypothetical===true&&s.basis==='USER_SELECTED'&&baseline&&stressed;
-   $('live-scenario').textContent=modeled
-    ? 'Hypothetical: if '+stress+'% of liquidity leaves the selected pool, estimated proceeds change from '+baseline+' to '+stressed+'. '+(s.clearsFloor?'Within':'Below')+' your minimum on this pool only.'
-    : 'No withdrawal estimate for this result. The scenario needs a verified route and a fresh price.';
-   $('live-scenario').hidden=false;
   }
   metrics.hidden=false;renderCredits(d);$('live-evidence').hidden=false;
   const decimal=x=>typeof x==='string'&&/^\d+(\.\d+)?$/.test(x)?x:null;
