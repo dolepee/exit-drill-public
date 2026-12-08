@@ -1,7 +1,8 @@
 export { DailyCap } from './daily-cap.mjs';
 import { nosInterval } from '../../src/live/nos-interval.mjs';
 import { handleCheck, parseRequest } from '../../src/api/check.mjs';
-import { capStoreFrom, enforceDailyCap, isCappedPath, DEFAULT_DAILY_LIMIT, normaliseLimit } from './daily-cap.mjs';
+import { isCappedPath, utcDayKey, DEFAULT_DAILY_LIMIT, normaliseLimit } from './daily-cap.mjs';
+import { guardCheckRequest, guardStoresFrom, normaliseVisitorLimit, DEFAULT_VISITOR_LIMIT } from './visitor-guard.mjs';
 const headers={'cache-control':'no-store','x-content-type-options':'nosniff'};
 const reply=(data,status)=>Response.json(data,{status,headers});
 export default {
@@ -23,13 +24,19 @@ export default {
   // Sitewide daily cap: only /api/check is metered, so both replays stay usable
   // when the budget is spent or an upstream provider is unavailable.
   if(isCappedPath(u.pathname)){
-   const cap=await enforceDailyCap({
-    store:capStoreFrom(env),
-    limit:normaliseLimit(env.DAILY_CHECK_LIMIT, DEFAULT_DAILY_LIMIT) ?? NaN,
+   // Order: browser-origin gate, then this visitor's bucket, then the global
+   // backstop. All three finish before any provider read.
+   const day=utcDayKey();
+   const guard=await guardCheckRequest({
+    request,siteOrigin:u.origin,day,
+    salt:env.VISITOR_SALT??null,
+    stores:guardStoresFrom(env),
+    capLimit:normaliseLimit(env.DAILY_CHECK_LIMIT, DEFAULT_DAILY_LIMIT) ?? NaN,
+    visitorLimit:normaliseVisitorLimit(env.VISITOR_DAILY_LIMIT, DEFAULT_VISITOR_LIMIT),
    });
-   if(!cap.allowed){
-    const headers={'cache-control':'no-store','retry-after':String(cap.retryAfterSeconds??60)};
-    return Response.json({error:cap.reason,limit:cap.limit,used:cap.used,day:cap.day},{status:cap.status,headers});
+   if(!guard.allowed){
+    const headers={'cache-control':'no-store','retry-after':String(guard.retryAfterSeconds??60)};
+    return Response.json({error:guard.error,limit:guard.limit??null,used:guard.used??null,day},{status:guard.status,headers});
    }
   }
   try {

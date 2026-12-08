@@ -3,6 +3,19 @@ import { tryThisSize } from './try-size.mjs';
 const $=id=>document.getElementById(id);
 const form=$('live-form');
 let active;
+let offeredSizeByAction;
+function invalidateResult() {
+ if(!active&&!offeredSizeByAction)return;
+ active?.abort();active=null;offeredSizeByAction=null;
+ $('try-current').hidden=true;$('try-stress').hidden=true;
+ $('try-panel').hidden=true;$('try-panel').textContent='';
+ $('live-status').textContent='Inputs changed';
+ $('live-announcement').textContent='Inputs changed. Run the check again for the updated position.';
+ $('live-note').textContent=$('live-comparison').hidden
+  ? 'Run the check to get an estimate for the updated position.'
+  : 'The result below is for your previous inputs. Run the check again for the updated position.';
+}
+for(const field of ['mint','live-size','live-loss','live-stress'])$(field).addEventListener('input',invalidateResult);
 const creditLinks={
  coingecko:['CoinGecko','https://www.coingecko.com/'],
  'coingecko-pro-pool-trade':['CoinGecko pool trades','https://www.coingecko.com/en/api/'],
@@ -30,12 +43,13 @@ function renderCredits(d){
  credit.hidden=!sources.length&&!discovered;
 }
 $('example').addEventListener('click',()=>{
+ invalidateResult();
  $('mint').value='FHiHE9Y9MZhCpC1brBStA66doeZrZjaivh872FVkL3mF';
  $('live-size').value='1000';$('live-loss').value='5';$('live-stress').value='52.66';
  $('live-size').focus();
 });
 form.addEventListener('submit',async e=>{
- e.preventDefault();active?.abort();
+ e.preventDefault();active?.abort();active=null;offeredSizeByAction=null;
  const mint=$('mint').value.trim(), size=$('live-size').value.trim(), loss=$('live-loss').value.trim();
  $('live-comparison').hidden=true;$('stress-card').hidden=true;
  $('live-announcement').textContent='';$('live-input-summary').hidden=true;$('live-scenario').hidden=true;$('live-scenario').textContent='';
@@ -54,10 +68,10 @@ form.addEventListener('submit',async e=>{
   const r=await fetch('/api/check?'+new URLSearchParams({mint,size,lossBps:String(Math.round(Number(loss)*100)),...(stress?{stressBps:String(Math.round(Number(stress)*100))}:{})}),{signal:AbortSignal.any([request.signal,AbortSignal.timeout(18000)]),cache:'no-store'});
   let payload=null;try{payload=await r.json();}catch{}
   if(request!==active||request.signal.aborted)return;
-  if(r.status===429 && payload?.error==='DAILY_CAP_REACHED'){
+  if(r.status===429 && (payload?.error==='DAILY_CAP_REACHED'||payload?.error==='VISITOR_LIMIT_REACHED')){
    // Explicit allowance state, not a generic outage: say what happened, when it resets
    // and what still works. The replays are separate recorded snapshots.
-   const message=capMessage({retryAfterSeconds:r.headers.get('retry-after')});
+   const message=capMessage({retryAfterSeconds:r.headers.get('retry-after'),visitor:payload.error==='VISITOR_LIMIT_REACHED'});
    $('live-status').textContent=message.status;
    $('live-note').textContent=message.note;
    $('cap-reset').textContent=message.reset;
@@ -65,7 +79,7 @@ form.addEventListener('submit',async e=>{
    $('live-metrics').hidden=true;$('live-evidence').hidden=true;renderCredits({});
    return;
   }
-  if(payload?.error==='CAP_UNAVAILABLE'||payload?.error==='CAP_MISCONFIGURED'){
+  if(['CAP_UNAVAILABLE','CAP_MISCONFIGURED','VISITOR_LIMIT_UNAVAILABLE','VISITOR_LIMIT_MISCONFIGURED'].includes(payload?.error)){
    $('live-status').textContent='Live check paused';
    $('live-note').textContent='The live check is not available right now. The recorded replays below still work.';
    $('recorded-option').hidden=false;return;
@@ -133,9 +147,10 @@ form.addEventListener('submit',async e=>{
    $(which==='current'?'try-current':'try-stress').hidden=!(entry.ok&&overLimit(which));
   };
   offer('current');offer('stress');
+  offeredSizeByAction=offers;
   const applyOffer=which=>{
-   const entry=offers[which];
-   if(!entry.ok)return;
+   const entry=offeredSizeByAction?.[which];
+   if(request!==active||request.signal.aborted||!entry?.ok)return;
    $('live-size').value=entry.sizeUsd;
    $('try-panel').textContent=entry.summary+' '+entry.note;
    $('try-panel').hidden=false;

@@ -89,6 +89,7 @@ export class DailyCap {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname === "/visitor") return this.visitor(url);
     if (url.pathname !== "/increment") return new Response("not found", { status: 404 });
     const day = url.searchParams.get("day") ?? "";
     if (!DAY.test(day)) return new Response("invalid day", { status: 400 });
@@ -102,6 +103,29 @@ export class DailyCap {
       return next;
     });
 
+    return Response.json({ day, count });
+  }
+
+  /** Per-visitor counts for one UTC day, keyed by a digest. The map is bounded so a
+   * script with many addresses cannot grow storage without limit; the global cap
+   * remains the real ceiling. */
+  async visitor(url) {
+    const day = url.searchParams.get("day") ?? "";
+    const key = url.searchParams.get("key") ?? "";
+    if (!DAY.test(day)) return new Response("invalid day", { status: 400 });
+    if (!/^v:[0-9a-f]{16}$/.test(key)) return new Response("invalid key", { status: 400 });
+    const count = await this.state.storage.transaction(async (txn) => {
+      const stored = await txn.get("visitors");
+      const counts = stored && stored.day === day && stored.counts ? stored.counts : {};
+      const next = (counts[key] ?? 0) + 1;
+      counts[key] = next;
+      const keys = Object.keys(counts);
+      if (keys.length > 5000) {
+        for (const stale of keys.sort((a, b) => counts[a] - counts[b]).slice(0, keys.length - 5000)) delete counts[stale];
+      }
+      await txn.put("visitors", { day, counts });
+      return next;
+    });
     return Response.json({ day, count });
   }
 }

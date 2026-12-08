@@ -31,6 +31,31 @@ After `npm run prove`, run `npm ci --ignore-scripts` and `npm test` for the full
 
 The public app is at [exit-drill.dolepee.com](https://exit-drill.dolepee.com/). To try the recorded scenarios locally, run `node web/stage.mjs` and `python3 -m http.server --bind 127.0.0.1 --directory dist 8754`, then open http://127.0.0.1:8754/. The static preview has no live API and makes no market requests.
 
+## See the workflow
+
+[Historical withdrawal replay](https://exit-drill.dolepee.com/) · [Alternate route replay](https://exit-drill.dolepee.com/rescue/) · [Check your own position](https://exit-drill.dolepee.com/check/)
+
+![The historical replay compares the wNEAR exit before and after a real liquidity withdrawal.](docs/screenshots/replay.jpg)
+
+The historical case compares USDC output with a USD floor at an assumed **1 USDC = $1**.
+The two sales are simulations. Only the withdrawal occurred on Solana.
+
+![A later same-slot replay shows the Meteora route clearing the minimum after Raydium liquidity is reduced.](docs/screenshots/rescue.jpg)
+
+## A quote now versus a liquidity stress test
+
+On December 8, 2026, Raydium's [Trade API](https://docs.raydium.io/sdk-api/trade-api) and
+Exit Drill both estimated **994.366505 USDC** for the same **3,594.019551 NOS** on the same
+Raydium pool. Exit Drill read Solana slot 479016285; the router did not report a slot.
+At a shared CoinGecko USDC/USD mark, that was **$994.20** against a **$989.00** user floor.
+Raydium's separate 50 bps swap tolerance gave a **$989.23** minimum at that mark.
+
+Exit Drill then held the same slot and marks fixed and modeled **52.66% less active liquidity**,
+returning **$991.78**. Both Exit Drill results cleared the floor. The router answered what the
+trade might return at quote time; the stress check answered what changes under the entered
+liquidity assumption. This was one route, not proof that every position can exit. Nothing
+was signed or traded.
+
 ## Optional live scenario
 
 The Live check accepts an optional withdrawal percentage. It uses the same verified Raydium CPMM pool, price assumptions, reserves and slot as the current estimate. The percentage is your assumption, not a predicted withdrawal or an LP ownership claim. The hypothetical verdict describes that pool only and does not replace the current verdict. It adds no upstream reads. The sizing result is the largest modeled position in whole cents
