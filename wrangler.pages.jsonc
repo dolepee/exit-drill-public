@@ -1,0 +1,1 @@
+{"name":"exit-drill","pages_build_output_dir":"./dist","compatibility_date":"2026-12-06","services":[{"binding":"EXIT_DRILL_BACKEND","service":"exit-drill"}]}

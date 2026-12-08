@@ -928,3 +928,71 @@ test("a listed mint never pays for the onchain fallback", async () => {
   assert.equal(result.marks.token.source, "coingecko");
   assert.equal(seen.some((u) => u.includes("/onchain/simple/")), false);
 });
+
+// --- NOS-shaped discovery: generic Raydium labels hide a CPMM pool from the chain ---
+
+const V4_PROGRAM = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8";
+const V4_A = "V4poolAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const V4_B = "V4poolBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+
+function nosRpc() {
+  const stub = rpcStub();
+  const call = stub.call.bind(stub);
+  stub.call = async (method, params) => {
+    if (method !== "getMultipleAccounts") return call(method, params);
+    const value = params[0].map((key) =>
+      [V4_A, V4_B].includes(key)
+        ? { owner: V4_PROGRAM, data: ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="] }
+        : accounts[key] ?? null);
+    return { result: { context: { slot: evidence.slot }, value } };
+  };
+  return stub;
+}
+
+function nosFetch({ raydiumRows }) {
+  const inner = fetchStub();
+  return async (url) => {
+    if (url.includes("/onchain/networks/")) {
+      return new Response(JSON.stringify({ data: [
+        { attributes: { address: V4_A, reserve_in_usd: "90000" }, relationships: { dex: { data: { id: "raydium" } } } },
+        { attributes: { address: V4_B, reserve_in_usd: "40000" }, relationships: { dex: { data: { id: "raydium" } } } },
+      ] }), { status: 200 });
+    }
+    if (url.includes("api-v3.raydium.io")) {
+      return new Response(JSON.stringify({ data: { count: raydiumRows.length, data: raydiumRows } }), { status: 200 });
+    }
+    return inner(url);
+  };
+}
+
+test("generic Raydium labels trigger one fallback and the CPMM pool is found", async () => {
+  const result = await checkToken({
+    ...base(),
+    rpc: nosRpc(),
+    fetchImpl: nosFetch({ raydiumRows: [{ id: POOL, programId: "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C", tvl: 50000, mintA: { address: MINT }, mintB: { address: USDC } }] }),
+    providers: { coinGecko: { plan: "pro", apiKey: "mock" }, discovery: {} },
+  });
+  assert.equal(result.verdict, "PASS");
+  assert.equal(result.chosen, POOL);
+  assert.ok(result.providers.some((p) => p.provider === "raydium-fallback" && p.ok === true));
+  assert.ok(result.providers.some((p) => p.provider === "coingecko" && p.ok === true));
+  assert.ok(result.limitations.some((l) => /not CPMM pools/.test(l)));
+  // The two unmodelled venues stay in coverage rather than vanishing.
+  assert.equal(result.coverage.listed >= 3, true);
+  // A different program is labelled for what it is, not as Raydium CPMM.
+  assert.equal(result.venues.filter((v) => v.venue === "Not a CPMM pool").length, 2);
+  assert.ok(result.venues.every((v) => v.venue !== "Raydium CPMM" || v.status === "verified"));
+});
+
+test("when Raydium lists no CPMM pool either, the result stays incomplete and says why", async () => {
+  const result = await checkToken({
+    ...base(),
+    rpc: nosRpc(),
+    fetchImpl: nosFetch({ raydiumRows: [{ id: V4_B, programId: V4_PROGRAM, tvl: 40000 }] }),
+    providers: { coinGecko: { plan: "pro", apiKey: "mock" }, discovery: {} },
+  });
+  assert.equal(result.verdict, "COVERAGE_INCOMPLETE");
+  assert.ok(result.errors.some((e) => /every CPMM candidate failed verification/.test(e)));
+  const attempts = result.providers ?? result.evidence?.providers ?? [];
+  assert.equal(attempts.filter((p) => p.provider === "raydium-fallback").length, 1);
+});

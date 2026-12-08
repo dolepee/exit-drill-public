@@ -27,7 +27,7 @@ replays both proofs, and exits non-zero if anything fails to reproduce.
    Meteora minimum of **$6,925.61** rescues the exit, so the verdict is `RESCUED`; without that route
    it is `COVERAGE_INCOMPLETE`, never `FAIL`.
 
-After `npm run prove`, run `npm test` for the full suite. To repeat both proofs without reinstalling those dependencies, run `node scripts/prove.mjs`.
+After `npm run prove`, run `npm ci --ignore-scripts` and `npm test` for the full suite. To repeat both proofs without reinstalling those dependencies, run `node scripts/prove.mjs`.
 
 The public app is at [exit-drill.dolepee.com](https://exit-drill.dolepee.com/). To try the recorded scenarios locally, run `node web/stage.mjs` and `python3 -m http.server --bind 127.0.0.1 --directory dist 8754`, then open http://127.0.0.1:8754/. The static preview has no live API and makes no market requests.
 
@@ -37,6 +37,18 @@ The Live check accepts an optional withdrawal percentage. It uses the same verif
 from $1 to $500,000 on that single pool, with the stated loss limit. A rounded curve upper
 bound is followed by exact checks; if the bounded search cannot prove the result, no maximum
 is shown. Reaching the check cap is not a claim about sizes above it.
+
+The Worker also has an optional, explicitly configured NOS/USDC route for one Raydium
+concentrated liquidity pool. It verifies reserves and tick data at one Solana slot, and models
+a hypothetical reduction in **active liquidity within the verified price interval**. It does
+not simulate a named LP exiting, all routes, or sizes that would cross the verified range.
+The scoped estimate has no maximum-size recommendation. A missing estimate is not evidence
+that a token cannot be sold.
+
+The raw interval replay is in `fixtures/nos-interval` (Solana mainnet slot 478988181).
+After `npm ci --ignore-scripts`, `npm test` includes the interval replay and refusal tests.
+The replay uses saved account bytes and illustrative USD marks; it does not fetch current
+prices or send a transaction.
 
 ## USD, not USDC
 
@@ -228,14 +240,14 @@ The handler never converts an unverified input into `PASS` or `FAIL`.
   as an onchain reference; otherwise a GeckoTerminal pool-trade reference. Trade references are fresh
   within 15 minutes (market marks: 5). A mark with no timestamp is never treated as fresh, and a
   differently-cased mint key is refused.
-- **Coverage decides between `FAIL` and `COVERAGE_INCOMPLETE`.** GeckoTerminal lists every venue
-  trading the mint, and a candidate listing counts as venue evidence too. A single full page from a
+- **Coverage decides between `FAIL` and `COVERAGE_INCOMPLETE`.** GeckoTerminal lists venues it has indexed
+  for the mint, and a candidate listing counts as venue evidence too. A single full page from a
   paginated listing is marked potentially partial. If a venue holding at least 1% of the position is
   not modelled, coverage may be partial, or the best verified route returns less than a quarter of
   the position, the answer is `COVERAGE_INCOMPLETE` — never a token-wide `FAIL`, because a partial
   scan is not a market.
-- **No synthetic shock.** Without a verified withdrawal source the check reports current-instant
-  modeled proceeds and says stress is unavailable.
+- **No invented withdrawal.** The optional liquidity shock is hypothetical and explicitly labeled.
+  Without verified pool state and support for the entered size, no stress estimate is shown.
 - **Nothing leaks.** Errors are scrubbed of endpoints and key material, and the evidence block names
   the provider (`solana-mainnet`) rather than the configured URL. A regression test asserts that no
   credential or URL reaches the JSON.

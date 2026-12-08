@@ -1,4 +1,5 @@
 import { capMessage } from './cap-message.mjs';
+import { tryThisSize } from './try-size.mjs';
 const $=id=>document.getElementById(id);
 const form=$('live-form');
 let active;
@@ -39,7 +40,7 @@ form.addEventListener('submit',async e=>{
  $('live-comparison').hidden=true;$('stress-card').hidden=true;
  $('live-announcement').textContent='';$('live-input-summary').hidden=true;$('live-scenario').hidden=true;$('live-scenario').textContent='';
  $('live-provenance').hidden=true;$('live-provenance').textContent='';
- $('live-details').replaceChildren();$('cap-reset').hidden=true;$('live-cap-note').hidden=true;$('live-metrics').replaceChildren();$('live-metrics').hidden=true;$('live-evidence').hidden=true;$('recorded-option').hidden=true;renderCredits({});
+ $('live-details').replaceChildren();$('try-panel').hidden=true;$('try-panel').textContent='';$('try-current').hidden=true;$('try-stress').hidden=true;$('cap-reset').hidden=true;$('live-cap-note').hidden=true;$('live-metrics').replaceChildren();$('live-metrics').hidden=true;$('live-evidence').hidden=true;$('recorded-option').hidden=true;renderCredits({});
  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)||!/^\d{1,6}(\.\d{1,2})?$/.test(size)||Number(size)<1||Number(size)>500000||!/^\d{1,2}(\.\d{1,2})?$/.test(loss)||Number(loss)>50){
   $('live-status').textContent='Check your inputs';$('live-note').textContent='Use a valid Solana mint, a USD position of $1 to $500,000 and a loss limit between 0% and 50%.';return;
  }
@@ -82,11 +83,12 @@ form.addEventListener('submit',async e=>{
   $('live-provenance').hidden=!summaries.length;
   $('recorded-option').hidden=d.verdict!=='COVERAGE_INCOMPLETE';
   const unknown=d.coverage?.unknownDepthUnmodelled;
+  const intervalOnly=d.modelScope==='ONE_VERIFIED_CLMM_INTERVAL';
   const depthNote=Number.isSafeInteger(unknown)&&unknown>0
    ? 'Depth is unknown for '+unknown+' unmodeled '+(unknown===1?'venue.':'venues.') : '';
   $('live-note').textContent=d.verdict==='COVERAGE_INCOMPLETE'
-   ? (Object.hasOwn(priceRefusals,d.reason) ? priceRefusals[d.reason] : depthNote ? 'The checked data cannot establish this exit. '+depthNote : 'The checked data cannot establish this exit. Unsupported routes may still exist.')
-   : ['Current estimate on the checked venues only, before any hypothetical withdrawal.',depthNote].filter(Boolean).join(' ');
+   ? (Object.hasOwn(priceRefusals,d.reason) ? priceRefusals[d.reason] : intervalOnly ? 'This Raydium pool cannot verify an estimate for this position with the available data.' : depthNote ? 'The checked data cannot establish this exit. '+depthNote : 'The checked data cannot establish this exit. Unsupported routes may still exist.')
+   : [intervalOnly?'Current estimate for one Raydium pool only. Other routes were not modeled.':'Current estimate on the checked venues only, before any hypothetical withdrawal.',depthNote].filter(Boolean).join(' ');
   const venueRows=Array.isArray(d.venues)?d.venues:[];
   const chosen=venueRows.find(v=>v.pool===d.chosen && v.status==='verified');
   const dollars=x=>typeof x==='string' && /^\d+(\.\d+)?$/.test(x)?'$'+Number(x).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):null;
@@ -107,21 +109,45 @@ form.addEventListener('submit',async e=>{
   const currentStatus=Object.hasOwn(priceRefusals,d.reason)?'No current estimate':states[d.verdict];
   const s=d.scenario;
   const modeled=Boolean(stress&&s?.status==='MODELED'&&s.hypothetical===true&&s.basis==='USER_SELECTED'&&dollars(s.stressedUsd));
-  const stressStatus=modeled?(s.clearsFloor?'Within limit on this pool':'Below limit on this pool'):'No withdrawal estimate';
+  const stressStatus=modeled?(s.clearsFloor?'Within limit on this pool':'Below limit on this pool'):intervalOnly?'No estimate within the verified price range':'No withdrawal estimate';
   $('current-verdict').textContent=currentStatus;
   $('current-card').dataset.state=d.verdict==='PASS'||d.verdict==='RESCUED'?'pass':d.verdict==='FAIL'||d.verdict==='ROUTE_MISS'?'miss':'unknown';
   setLine('current-proceeds','Estimated proceeds',dollars(chosen?.modeledProceeds?.usd));
   setLine('current-max','Largest modeled position on this pool',currentSize);
   $('stress-card').hidden=!stress;
-  $('stress-label').textContent=stress?'After '+stress+'% hypothetical withdrawal':'After hypothetical withdrawal';
+  $('stress-label').textContent=intervalOnly&&stress?'With '+stress+'% less active liquidity':stress?'After '+stress+'% hypothetical withdrawal':'After hypothetical withdrawal';
   $('stress-verdict').textContent=stressStatus;
   $('stress-card').dataset.state=modeled?(s.clearsFloor?'pass':'miss'):'unknown';
   setLine('stress-proceeds','Estimated proceeds',modeled?dollars(s.stressedUsd):null);
   setLine('stress-max','Largest modeled position on this pool',modeled?stressedSize:null);
+  // Offer the modelled size already in hand; applying it never fetches again.
+  const offers={current:tryThisSize(d),stress:stress?tryThisSize(d,{after:true}):{ok:false}};
+  // Only an over-limit card offers a smaller size; a passing card would only grow.
+  const overLimit=which=>{
+   if(which==='stress')return modeled&&s.clearsFloor===false;
+   const proceeds=Number(chosen?.modeledProceeds?.usd);
+   return Number.isFinite(proceeds)&&Number.isFinite(Number(d.floor?.usd))&&proceeds<Number(d.floor.usd);
+  };
+  const offer=which=>{
+   const entry=offers[which];
+   $(which==='current'?'try-current':'try-stress').hidden=!(entry.ok&&overLimit(which));
+  };
+  offer('current');offer('stress');
+  const applyOffer=which=>{
+   const entry=offers[which];
+   if(!entry.ok)return;
+   $('live-size').value=entry.sizeUsd;
+   $('try-panel').textContent=entry.summary+' '+entry.note;
+   $('try-panel').hidden=false;
+   $('live-announcement').textContent=entry.summary;
+  };
+  $('try-current').onclick=()=>applyOffer('current');
+  $('try-stress').onclick=()=>applyOffer('stress');
   $('live-comparison').hidden=false;
-  $('live-status').textContent=stress?(modeled&&!s.clearsFloor?'Withdrawal scenario misses your limit':'Current and withdrawal results'):'Current result';
-  $('live-announcement').textContent='Current: '+currentStatus+(stress?'. Withdrawal: '+stressStatus:'.');
-  $('live-scenario').textContent=modeled?'Withdrawal results apply only to the selected pool. This is your scenario, not a forecast.':'A withdrawal estimate needs a verified pool and a fresh price.';
+  if(intervalOnly && stress){$('live-status').textContent='Current and liquidity scenario results';}
+  else $('live-status').textContent=stress?(modeled&&!s.clearsFloor?'Withdrawal scenario misses your limit':'Current and withdrawal results'):'Current result';
+  $('live-announcement').textContent='Current: '+currentStatus+(stress?(intervalOnly?'. Liquidity scenario: ':'. Withdrawal: ')+stressStatus:'.');
+  $('live-scenario').textContent=intervalOnly?'This scenario reduces liquidity inside one verified price range. It is not an observed withdrawal.':modeled?'Withdrawal results apply only to the selected pool. This is your scenario, not a forecast.':'A withdrawal estimate needs a verified pool and a fresh price.';
   $('live-scenario').hidden=!stress;
   $('live-input-summary').textContent='Checked '+dollars(size)+' at a '+loss+'% loss limit'+(floor?' · Minimum proceeds '+floor:'');
   $('live-input-summary').hidden=false;

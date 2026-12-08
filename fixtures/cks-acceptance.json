@@ -1,0 +1,26 @@
+{
+  "id": "cks-acceptance-478897281",
+  "dated": "2026-12-08T06:52:09Z",
+  "note": "Dated acceptance snapshot supplied from a saved public response. Not a live promise: these reserves and marks describe one slot.",
+  "slot": 478897281,
+  "pool": "3JidmLEqY4cBJrMsSW7upKw1uFpLZL5PUBM8oJp1KDDX",
+  "tokenMint": "FHiHE9Y9MZhCpC1brBStA66doeZrZjaivh872FVkL3mF",
+  "quoteMint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+  "decimals": { "token": 6, "quote": 6 },
+  "marks": {
+    "token": { "usd": "1.41384824646220609039238748492159981226508473872724089203401528", "source": "coingecko pool trade", "at": "2026-12-08T06:52:09Z" },
+    "quote": { "usd": "0.999378", "source": "coingecko", "at": "2026-12-08T06:51:46Z" }
+  },
+  "reserves": { "tokenRaw": "25471674768", "quoteRaw": "36028121983" },
+  "feeBps": 25,
+  "lossBps": 500,
+  "withdrawalBps": 5266,
+  "positionUsd": "1000.00",
+  "expected": {
+    "currentProceedsUsd": "970.42",
+    "stressedProceedsUsd": "942.17",
+    "boundCents": 85089,
+    "atBound": { "proceedsMicroUsd": "808345652", "floorMicroUsd": "808345500", "passes": true },
+    "aboveBound": { "cents": 85090, "proceedsMicroUsd": "808354699", "floorMicroUsd": "808355000", "passes": false }
+  }
+}

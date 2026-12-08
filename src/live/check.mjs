@@ -9,6 +9,8 @@ import { makeRpc, RpcError } from "./rpc.mjs";
 import { QUOTES, quoteFor } from "./quotes.mjs";
 import { discover } from "./discovery.mjs";
 import { verifyPools } from "./exact.mjs";
+import { discoverRaydium } from "./discovery.mjs";
+import { shouldAskRaydium, mergeCandidates, cpmmOnly, classifyFailures, unmodeledRaydiumCoverage } from "./candidates.mjs";
 import { recordedPoolFor } from "./recorded.mjs";
 import { scrub } from "./scrub.mjs";
 import { minProceedsRaw, notionalToTokenRaw } from "../sizing.mjs";
@@ -17,6 +19,14 @@ import { positionLimit } from "./position-limit.mjs";
 import { stressScenario, userShare } from "../stress/withdrawal.mjs";
 
 export { scrub };
+
+/** Venue label for a candidate that failed verification. */
+export function venueLabelFor(error) {
+  const message = String(error);
+  if (/not a CPMM pool/i.test(message)) return "Not a CPMM pool";
+  if (/account missing|timed out|deadline/i.test(message)) return "Unverified pool";
+  return "Raydium CPMM";
+}
 
 const REQUEST_BUDGET_MS = 12000; // browser deadline is 18s; leave room to render
 const PER_CALL_MS = 4000;
@@ -207,6 +217,57 @@ export async function checkToken({
   const coinGecko = coinGeckoConfig(providerConfig.coinGecko ?? {});
   const evidenceLabel = "solana-mainnet";
 
+  // The explicitly configured pair takes the scoped path before general discovery.
+  const tryInterval = async () => {
+    const cfg = providerConfig.clmmInterval;
+    if (!cfg?.load || mint !== cfg.mint) return null;
+    const pool = cfg.poolId, quoteMint = cfg.quoteMint;
+    const scope = "ONE_VERIFIED_CLMM_INTERVAL";
+    const limitations = [
+      "One Raydium concentrated liquidity pool is modeled; this is not a token-wide estimate.",
+      "The hypothetical reduces active liquidity in the verified price range. It is not a forecast or a claim that an LP withdrew.",
+    ];
+    const unavailable = () => incomplete(request, {
+      modelScope: scope, errors: ["A verified estimate was unavailable: pool data, USD marks, or the requested size may be outside coverage."], limitations,
+    });
+    try {
+      const interval = await cfg.load({ rpc, poolId: pool, inputMint: mint, quoteMint });
+      const [token, quote] = await Promise.all([
+        markFor({ mint, pool, quoteMint, now:clock, fetchImpl:http, coinGecko }),
+        quoteMark({ id:quoteFor(quoteMint)?.coingeckoId ?? "usd-coin", fetchImpl:http, coinGecko }),
+      ]);
+      const tokenAge=ageOf(token,clock), quoteAge=ageOf(quote,clock);
+      if (!tokenAge.fresh || tokenAge.future || !quoteAge.fresh || quoteAge.future) {
+        return incomplete(request,{ modelScope:scope, errors:["This pool needs fresh USD marks for both tokens."],limitations });
+      }
+      const amountInRaw = notionalToTokenRaw(sizeRaw,token.price,interval.mintDecimals).toString();
+      const base = interval.quote({amountInRaw});
+      const before = usdFromQuote(BigInt(base.amountOutRaw),interval.quoteDecimals,quote.price);
+      const floor = floorFor(sizeRaw,limit);
+      const usd = n => formatUnitsRounded(n,6,2);
+      let scenario;
+      if (stress) {
+        try {
+          const after = interval.quote({amountInRaw,withdrawalBps:Number(stressBps)});
+          const out = usdFromQuote(BigInt(after.amountOutRaw),interval.quoteDecimals,quote.price);
+          scenario = {status:"MODELED",hypothetical:true,basis:"USER_SELECTED",kind:"ACTIVE_LIQUIDITY",pool,slot:interval.slot,
+            withdrawalBps:Number(stressBps),baselineUsd:usd(before),stressedUsd:usd(out),stressedQuoteRaw:after.amountOutRaw,clearsFloor:out>=floor};
+        } catch { scenario={status:"UNAVAILABLE",hypothetical:true,kind:"ACTIVE_LIQUIDITY"}; }
+      }
+      return { ok:true,verdict:before>=floor?"PASS":"ROUTE_MISS",request,modelScope:scope,slot:interval.slot,mode:"live",
+        chosen:pool, venues:[{pool,quoteMint,venue:"Raydium CLMM",status:"verified",slot:interval.slot,
+          feeBps:interval.feeMillionths/100,modeledProceeds:{quoteRaw:base.amountOutRaw,usd:usd(before)}}],
+        coverage:{complete:false,modelled:1}, marks:{token:describeMark(token,tokenAge),quote:describeMark(quote,quoteAge)},
+        floor:{lossBps:Number(limit),usd:usd(floor)}, ...(scenario?{scenario}:{}),
+        evidence:{rpc:evidenceLabel,calls:rpc.calls??null,slot:interval.slot}, limitations,errors:[]};
+    } catch { return unavailable(); }
+  };
+
+  // A known interval needs exactly two reserve reads. Trying unsupported CPMM
+  // candidates first can exhaust the check budget before this route runs.
+  const scopedInterval = await tryInterval();
+  if (scopedInterval) return scopedInterval;
+
   // Discovery is provider-injected and ordered narrowest-first; reserves are then
   // verified on-chain at one slot per pool. No account scanning is used.
   const providers = providerConfig.discovery ?? {};
@@ -242,6 +303,7 @@ export async function checkToken({
           : "no Raydium CPMM pool holds this mint with a verified quote token",
       ],
       limitations: [
+        ...unmodeledRaydiumCoverage(found.coverage),
         found.truncated ? "the pool listing was a single full page, so candidates may be missing" : "discovery returned no CPMM candidate for this pair",
         recorded ? `a recorded snapshot exists at slot ${recordedSlot} and can be replayed offline` : "no recorded snapshot exists for this mint",
         "an unsupported route is not evidence the token cannot be sold",
@@ -266,6 +328,33 @@ export async function checkToken({
     });
   }
 
+  // Bounded fallback: CoinGecko cannot say whether a generic "raydium" row is a
+  // CPMM pool — only the on-chain owner can. Ask Raydium's index once, and only
+  // when nothing verified, because that index carries the authoritative programId.
+  let askedRaydium = found.source === "raydium";
+  if (shouldAskRaydium({ source: found.source, verifiedCount: pools.filter((p) => !p.error).length, alreadyAsked: askedRaydium, providers })) {
+    askedRaydium = true;
+    try {
+      const extra = await discoverRaydium({ mint, fetchImpl: http });
+      const known = new Set(candidates.map((c) => c.pool));
+      found.coverage = mergeCandidates(found.coverage ?? [], extra.pools ?? []);
+      found.partial = Boolean(found.partial || extra.truncated);
+      const merged = mergeCandidates(candidates, cpmmOnly(extra.pools ?? []));
+      const added = merged.filter((c) => !known.has(c.pool));
+      if (added.length > 0) {
+        const more = await verifyPools(rpc, added.map((c) => c.pool), { mint, quoteMints: QUOTES.map((q) => q.mint) });
+        pools = [...pools, ...more];
+        snapshotSlot = pools.find((p) => p.slot != null)?.slot ?? snapshotSlot;
+        found.candidates = merged;
+        found.partial = Boolean(found.partial || extra.truncated);
+        found.attempted = [...(found.attempted ?? []), { provider: "raydium-fallback", ok: true, partial: Boolean(extra.truncated) }];
+      } else {
+        found.attempted = [...(found.attempted ?? []), { provider: "raydium-fallback", ok: true, partial: Boolean(extra.truncated) }];
+      }
+    } catch (error) {
+      found.attempted = [...(found.attempted ?? []), { provider: "raydium-fallback", ok: false, reason: scrub(error.message) }];
+    }
+  }
   const usable = pools.filter((p) => !p.error);
   if (usable.length === 0) {
     return incomplete(request, {
@@ -274,13 +363,16 @@ export async function checkToken({
       ...(recorded ? { recorded: { slot: recordedSlot, source: recorded.source } } : {}),
       errors: ["every CPMM candidate failed verification"],
       limitations: [
+        ...unmodeledRaydiumCoverage(found.coverage),
+        "a missing estimate does not establish that the token cannot be sold",
         scrub(pools.map((p) => `${p.address}: ${p.error}`).join("; ")).slice(0, 300),
         recorded ? `a recorded snapshot exists at slot ${recordedSlot} and can be replayed offline` : "no recorded snapshot exists for this mint",
       ],
       evidence: { rpc: evidenceLabel, calls: rpc.calls ?? null, slot: snapshotSlot, providers: found.attempted ?? [] },
     });
   }
-  const unsupportedPools = pools.filter((p) => p.error);
+  const { wrongProgram, unverified: unsupportedPools } = classifyFailures(pools);
+  if (wrongProgram.length > 0) limitations.push(`${wrongProgram.length} listed venue(s) for this pair are not CPMM pools`);
 
   // Marks for every quote mint actually present, each freshness-checked separately.
   const quoteMints = [...new Set(usable.map((p) => p.quoteMint))];
@@ -366,7 +458,8 @@ export async function checkToken({
   for (const pool of pools) {
     if (pool.error) {
       venues.push({
-        venue: "Raydium CPMM",
+        // A different owner is not a Raydium CPMM venue; say what was actually found.
+        venue: venueLabelFor(pool.error),
         pool: pool.address,
         status: "unsupported",
         reason: scrub(pool.error),
@@ -494,9 +587,15 @@ export async function checkToken({
       tokenDecimals: chosenPool.tokenDecimals, quoteDecimals: chosenPool.quoteDecimals,
       feeHundredthsBps: BigInt(Math.round(chosenPool.config.tradeFeeBps * 100)), lossBps: limit,
     });
+    if (result.cents === undefined) return { status: result.status };
+    const sizeRaw = result.cents * 10_000n;
+    const floorAtSize = (sizeRaw * (10_000n - limit)) / 10_000n;
     return {
       status: result.status,
-      ...(result.cents === undefined ? {} : { usd: formatUnitsRounded(result.cents * 10_000n, 6, 2) }),
+      usd: formatUnitsRounded(sizeRaw, 6, 2),
+      // Proceeds at that same size, from the same snapshot and fee: no new read.
+      ...(result.usdOut === undefined ? {} : { proceedsUsd: formatUnitsRounded(result.usdOut, 6, 2) }),
+      floorUsd: formatUnitsRounded(floorAtSize, 6, 2),
     };
   };
   const currentPositionLimit = sizeFor(chosenPool.reserveToken, chosenPool.reserveQuote);
@@ -587,7 +686,7 @@ function strip({ _usd, ...rest }) {
   return rest;
 }
 
-function incomplete(request, { marks = null, venues = null, evidence = null, errors = [], limitations = [], reason = null, mode = "live", slot = null, recorded = null } = {}) {
+function incomplete(request, { marks = null, venues = null, evidence = null, errors = [], limitations = [], reason = null, mode = "live", slot = null, recorded = null, modelScope = null } = {}) {
   return {
     mode,
     ok: false,
@@ -596,6 +695,7 @@ function incomplete(request, { marks = null, venues = null, evidence = null, err
     slot,
     ...(recorded ? { recorded } : {}),
     ...(reason ? { reason } : {}),
+    ...(modelScope ? { modelScope } : {}),
     marks,
     amount: null,
     floor: null,

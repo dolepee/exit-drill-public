@@ -1,4 +1,5 @@
 export { DailyCap } from './daily-cap.mjs';
+import { nosInterval } from '../../src/live/nos-interval.mjs';
 import { handleCheck, parseRequest } from '../../src/api/check.mjs';
 import { capStoreFrom, enforceDailyCap, isCappedPath, DEFAULT_DAILY_LIMIT, normaliseLimit } from './daily-cap.mjs';
 const headers={'cache-control':'no-store','x-content-type-options':'nosniff'};
@@ -16,7 +17,8 @@ export default {
   // endpoint has no default, so a Worker without one fails closed.
   const deps={
    rpcUrl:env.SOLANA_RPC_URL,
-   providers:{coinGecko:{plan:env.COINGECKO_PLAN??'demo',apiKey:env.COINGECKO_API_KEY??null}},
+   providers:{coinGecko:{plan:env.COINGECKO_PLAN??'demo',apiKey:env.COINGECKO_API_KEY??null},
+     ...(env.ENABLE_NOS_INTERVAL==='1'?{clmmInterval:nosInterval}:{})},
   };
   // Sitewide daily cap: only /api/check is metered, so both replays stay usable
   // when the budget is spent or an upstream provider is unavailable.
