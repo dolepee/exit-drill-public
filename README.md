@@ -3,7 +3,8 @@
 **Can you still sell this position inside your limit if liquidity leaves?**
 
 A sell quote tells you what you can get now. Exit Drill shows what you could get after a liquidity
-provider withdraws, and the largest position that still fits inside your limit in that scenario.
+provider withdraws. When the pool supports sizing, it also shows the largest modeled sale that
+stays within your loss limit.
 
 This repository holds the decision model and its two proofs: the historical replay, and a same-slot
 rescue replayed from raw account bytes. One command, no wallet, no keys, no paid calls.
